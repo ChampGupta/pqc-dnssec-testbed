@@ -1,0 +1,105 @@
+services:
+  authoritative:
+    build:
+      context: ./docker/authoritative
+    environment:
+      ZONE_NAME: pqc.test.
+    network_mode: host
+    volumes:
+      - authoritative-state:/var/lib/bind
+      - dnssec-anchor:/shared-anchor
+    healthcheck:
+      test: ["CMD-SHELL", "dig @127.0.0.1 -p 15353 pqc.test SOA +time=1 +tries=1 +short >/dev/null"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 2s
+    restart: unless-stopped
+
+  attacker:
+    build:
+      context: ./docker/attacker
+    ports:
+      - "127.0.0.1:15355:15355/udp"
+    restart: unless-stopped
+
+  resolver:
+    build:
+      context: ./docker/resolver
+    network_mode: host
+    environment:
+      AUTHORITY_IP: 127.0.0.1
+    depends_on:
+      authoritative:
+        condition: service_healthy
+      attacker:
+        condition: service_started
+    volumes:
+      - dnssec-anchor:/shared-anchor:ro
+      - ./results:/results
+    healthcheck:
+      test: ["CMD-SHELL", "dig @127.0.0.1 -p 15354 www.pqc.test A +dnssec +time=1 +tries=1 +noall +comments | grep -E 'flags:.* ad'"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 2s
+    restart: unless-stopped
+
+  client:
+    build:
+      context: ./docker/client
+    network_mode: host
+    command: ["sleep", "infinity"]
+    environment:
+      RESOLVER_IP: 127.0.0.1
+      RESOLVER_PORT: "15354"
+    depends_on:
+      resolver:
+        condition: service_healthy
+    volumes:
+      - ./bench:/bench:ro
+      - ./results:/results
+    restart: unless-stopped
+
+  capture-client:
+    build:
+      context: ./docker/client
+    profiles: ["capture"]
+    network_mode: "service:client"
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      RUN_ID: ${RUN_ID:-manual}
+    volumes:
+      - ./results:/results
+    command:
+      - sh
+      - -c
+      - exec tcpdump -i lo -nn -s 0 -U -w "/results/$${RUN_ID}-client.pcap" "port 15354"
+    depends_on:
+      - client
+
+  capture-resolver:
+    build:
+      context: ./docker/client
+    profiles: ["capture"]
+    network_mode: "service:resolver"
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    environment:
+      RUN_ID: ${RUN_ID:-manual}
+    volumes:
+      - ./results:/results
+    command:
+      - sh
+      - -c
+      - exec tcpdump -i lo -nn -s 0 -U -w "/results/$${RUN_ID}-resolver.pcap" "port 15353"
+    depends_on:
+      resolver:
+        condition: service_healthy
+
+volumes:
+  authoritative-state:
+  dnssec-anchor:

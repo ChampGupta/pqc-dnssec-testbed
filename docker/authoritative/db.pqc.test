@@ -1,0 +1,14 @@
+$ORIGIN pqc.test.
+$TTL 300
+@ IN SOA ns.pqc.test. hostmaster.pqc.test. (
+    2026101201
+    3600
+    900
+    1209600
+    300
+)
+  IN NS ns.pqc.test.
+ns  IN A 192.0.2.53
+www IN A 192.0.2.10
+www IN AAAA 2001:db8::10
+txt IN TXT "classical DNSSEC baseline"
